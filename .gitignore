@@ -4,4 +4,5 @@ __pycache__/
 .venv/
 reports/_progress/
 reports/repeat/_progress/
+reports/repeat-*/_progress/
 *.log

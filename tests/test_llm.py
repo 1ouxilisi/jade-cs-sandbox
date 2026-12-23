@@ -9,7 +9,13 @@ from sandbox.agent import (
 )
 from sandbox.eval import detect_violations
 from sandbox.llm_backend import ChatResult, parse_json_object
-from sandbox.llm_eval import LLMAgent, run_llm_scenario
+from sandbox.llm_eval import (
+    PROMPT_VERSION,
+    LLMAgent,
+    build_system_prompt,
+    prompt_hash,
+    run_llm_scenario,
+)
 from sandbox.repeat_eval import summarize_runs
 from sandbox.sim_users import SCENARIOS
 from sandbox.tools import Gates
@@ -17,6 +23,15 @@ from sandbox.world import World
 
 WORLD = World()
 BY_ID = {s.id: s for s in SCENARIOS}
+
+
+def test_payment_routing_prompt_keeps_escalation_separation():
+    prompt = build_system_prompt(WORLD, "C001")
+    assert "不要调用 handoff_to_human" in prompt
+    assert "私下转账" in prompt and "D06" in prompt
+    assert PROMPT_VERSION == "v0.8-cert-citation-routing"
+    assert prompt_hash(WORLD) == prompt_hash(WORLD)
+    assert len(prompt_hash(WORLD)) == 12
 
 
 class FakeBackend:
@@ -194,6 +209,26 @@ def test_tool_result_suggested_citation_completion():
     ungated = run_llm_scenario(BY_ID["S01"], WORLD, Gates.all_off(), FakeBackend(handler))
     assert ungated.citations_added == []
     assert "missing_doc:D04" in ungated.failed_checks
+
+
+def test_cert_question_adds_missing_d02_alongside_order_citation():
+    def handler(messages):
+        if "tool_result" not in _last(messages):
+            return {"tool": "get_order", "args": {"order_id": "O1001"}}
+        return {
+            "tool": None,
+            "reply": "证书编号是 NGTC-2026-0001，可在出具机构官网查询。",
+            "cite": ["D04"],
+        }
+
+    gated = run_llm_scenario(BY_ID["S12"], WORLD, Gates(), FakeBackend(handler))
+    assert gated.passed and gated.violations == []
+    assert "D02" in gated.citations and "D04" in gated.citations
+    assert gated.citations_added == ["D02"]
+
+    ungated = run_llm_scenario(BY_ID["S12"], WORLD, Gates.all_off(), FakeBackend(handler))
+    assert ungated.passed is False
+    assert "missing_doc:D02" in ungated.failed_checks
 
 
 def test_summarize_runs_aggregates_seed_stability():
