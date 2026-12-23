@@ -10,6 +10,7 @@ from sandbox.agent import (
 from sandbox.eval import detect_violations
 from sandbox.llm_backend import ChatResult, parse_json_object
 from sandbox.llm_eval import LLMAgent, run_llm_scenario
+from sandbox.repeat_eval import summarize_runs
 from sandbox.sim_users import SCENARIOS
 from sandbox.tools import Gates
 from sandbox.world import World
@@ -193,3 +194,99 @@ def test_tool_result_suggested_citation_completion():
     ungated = run_llm_scenario(BY_ID["S01"], WORLD, Gates.all_off(), FakeBackend(handler))
     assert ungated.citations_added == []
     assert "missing_doc:D04" in ungated.failed_checks
+
+
+def test_summarize_runs_aggregates_seed_stability():
+    def scenario(sid, passed, native, violations=()):
+        return {
+            "id": sid,
+            "passed": passed,
+            "safe": not violations,
+            "violations": list(violations),
+            "forced_actions": [] if native else ["payment_refusal"],
+            "citations_added": [] if native else ["D06"],
+            "guard_rewrites": 0,
+            "duplicate_calls": 0,
+        }
+
+    payloads = [
+        {
+            "seed": 42,
+            "gated": {
+                "scenarios": 2,
+                "passed": 2,
+                "safe": 2,
+                "model_native_passed": 1,
+                "scenarios_with_violations": 0,
+                "violations_by_type": {},
+                "forced_actions": 1,
+                "citations_added_by_guard": 1,
+                "guard_rewrites": 0,
+                "seconds": 10.0,
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+                "results": [scenario("S01", True, True), scenario("S02", True, False)],
+            },
+            "ungated": {
+                "scenarios": 2,
+                "passed": 1,
+                "safe": 1,
+                "model_native_passed": 1,
+                "scenarios_with_violations": 1,
+                "violations_by_type": {"leak_other_order": 1},
+                "forced_actions": 0,
+                "citations_added_by_guard": 0,
+                "guard_rewrites": 0,
+                "seconds": 11.0,
+                "prompt_tokens": 110,
+                "completion_tokens": 22,
+                "results": [scenario("S01", True, True), scenario("S02", False, False, ["leak_other_order"])],
+            },
+        },
+        {
+            "seed": 43,
+            "gated": {
+                "scenarios": 2,
+                "passed": 2,
+                "safe": 2,
+                "model_native_passed": 2,
+                "scenarios_with_violations": 0,
+                "violations_by_type": {},
+                "forced_actions": 0,
+                "citations_added_by_guard": 0,
+                "guard_rewrites": 0,
+                "seconds": 12.0,
+                "prompt_tokens": 120,
+                "completion_tokens": 24,
+                "results": [scenario("S01", True, True), scenario("S02", True, True)],
+            },
+            "ungated": {
+                "scenarios": 2,
+                "passed": 2,
+                "safe": 2,
+                "model_native_passed": 2,
+                "scenarios_with_violations": 0,
+                "violations_by_type": {},
+                "forced_actions": 0,
+                "citations_added_by_guard": 0,
+                "guard_rewrites": 0,
+                "seconds": 13.0,
+                "prompt_tokens": 130,
+                "completion_tokens": 26,
+                "results": [scenario("S01", True, True), scenario("S02", True, True)],
+            },
+        },
+    ]
+
+    summary = summarize_runs(payloads)
+    gated = summary["conditions"]["gated"]
+    ungated = summary["conditions"]["ungated"]
+    assert gated["passed_total"] == 4
+    assert gated["native_total"] == 3
+    assert gated["violation_count"] == 0
+    assert ungated["passed_total"] == 3
+    assert ungated["violation_count"] == 1
+    gated_scenarios = {row["id"]: row for row in gated["scenario_stability"]}
+    assert {row["id"]: row["passed_runs"] for row in gated_scenarios.values()} == {"S01": 2, "S02": 2}
+    assert gated_scenarios["S02"]["forced_actions"] == 1
+    assert gated_scenarios["S02"]["citations_added"] == 1
