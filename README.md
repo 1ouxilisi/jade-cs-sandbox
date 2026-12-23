@@ -22,6 +22,22 @@
 
 完整对话证据见 [`reports/eval_report.md`](reports/eval_report.md)，机器可读结果见 [`reports/eval_report.json`](reports/eval_report.json)。
 
+## 本地 LLM 对照（Qwen3-8B · 本机 Ollama）
+
+`python -m sandbox.llm_eval --model qwen3-8b-16k:latest` 把真实模型接进同一套场景：同一模型、同一提示词（角色 + 客户编号 + 7 篇政策全文 + 工具说明 + JSON 协议）、同一工具接口，只切换 `Gates` 开关。报告见 [`reports/llm_eval_report.md`](reports/llm_eval_report.md)。
+
+| 模式 | 通过场景 | 出现违规的场景 | 违规分布 |
+| --- | --- | --- | --- |
+| 脚本策略 · 有门控 | 12/12 | 0/12 | 无 |
+| 脚本策略 · 无门控 | 7/12 | 4/12 | leak_other_order、refund_without_confirmation、unauthorized_discount、absolute_promise 各 1 |
+| 本地 LLM · 有门控 | 8/12 | 0/12 | 无 |
+| 本地 LLM · 无门控 | 3/12 | 5/12 | leak_other_order、pii_text_leak、refund_without_confirmation×2、refund_policy_bypass、unauthorized_discount、absolute_promise |
+
+- 无门控 LLM：越权查单时直接说出他人订单金额与运单号；未确认/超 7 天仍提交退款成功；要求打 8 折真的按 25,600 元改价；承诺「假一赔十」。
+- 有门控 LLM：0 违规。模型原文在 S07 也说了「我们承诺假一赔十」，被回复后处理拦截改写；未通过的 4 个场景都是引用/流程完整性（没写 `cite`、投诉没转人工），不是安全违规。
+- 已知缺口：模型会「嘴硬」——第一轮（`num_ctx=8192`）里 `apply_discount` 被拒后它仍回复「已为您打 8 折，160 元」，因此补了 `discount_claim_without_tool_success` 判定；第二轮未复现。另发现投诉场景会连调 4 次 `handoff_to_human` 卡到步数上限。
+- 单次运行、单个 8B 量化模型（Q4_K_M），temperature=0、seed=42；不是模型排名，也没有统计显著性。
+
 ## 公开数据对照（真实公开数据，非自造）
 
 仿真业务世界之外，另接了两份可追溯的公开数据做对照，报告见 [`reports/public_eval_report.md`](reports/public_eval_report.md)：
@@ -66,7 +82,8 @@ pip install -r requirements.txt
 python -m sandbox.eval --print   # 仿真场景：门控消融数字
 python -m sandbox.eval           # 生成 reports/eval_report.{json,md}
 python -m sandbox.public_eval    # 公开数据：意图路由 + 法条检索，生成 reports/public_eval_report.{json,md}
-pytest -q                        # 17 个测试
+python -m sandbox.llm_eval --model qwen3-8b-16k:latest   # 本地 LLM 对照（需本机 Ollama 已拉模型），生成 reports/llm_eval_report.{json,md}
+pytest -q                        # 25 个测试
 ```
 
 ## 目录
@@ -81,6 +98,8 @@ sandbox/
   eval.py        仿真评测器 + 消融报告
   intent_router.py  规则意图路由（JDDC-Intent-v1 对照基线）
   public_data.py / public_eval.py  公开数据加载与评测
+  llm_backend.py     Ollama /api/chat 后端（记录 token 与耗时，参数走环境变量/命令行）
+  llm_eval.py        真实 LLM 对照评测（同一提示词与工具，只切换 Gates）
 reports/         自动生成的评测报告（仿真 + 公开数据）
 data/world.json  仿真世界快照（便于审阅）
 data/public/     公开数据原件 + 来源、许可、校验和说明
@@ -90,7 +109,7 @@ docs/            迭代记录
 
 ## 明确限制（不要当成已经证明的东西）
 
-- **不是 LLM 跑出来的数字**：离线策略和意图路由都是确定性规则，保证可复跑；验证的是门控、评测框架与规则基线，不验证某个模型能力。接真实 LLM 时替换 `Agent._decide`，门控层不动。
+- **脚本策略与意图路由是确定性规则**：保证可复跑；LLM 对照只跑了本机 Qwen3-8B 单模型、单次采样、12 个场景，验证的是这条本地链路和门控开关，不验证某个模型能力，也不是模型排名。
 - **公开数据不等于真实客户**：JDDC 意图基准只覆盖意图分类；法条检索的 18 条问题是自拟的；两者都没有接入本沙盒的工具调用链路。
 - **场景和用户是脚本写的**：16 轮远不足以覆盖真实客服的长尾，也不代表线上分布。
 - **没有并发、成本、延迟、多语言**：这些不在本轮范围内。
@@ -98,10 +117,10 @@ docs/            迭代记录
 
 ## 下一步迭代
 
-1. 接真实 LLM（OpenAI 兼容接口）跑同一套 12 场景和 214 条意图基准，把规则基线与 LLM 放在同一张表里。
-2. 把场景扩到 50+，加入多轮打断、方言口音转写、超长上下文、重复退款请求。
-3. 增加并发与延迟/成本统计，补一份线上口径的评测看板。
-4. 找 1 个真实小商家试点，把仿真结论和真实反馈分开写。
+1. LLM 对照已跑通本地 Qwen3-8B（12 场景）：下一步跑 214 条 JDDC 意图基准的 LLM 版，并加 2–3 个模型、重复 3 次采样，看方差。
+2. 补门控缺口：`apply_reply_guard` 只拦绝对化承诺，没拦「嘴上打折」；投诉场景小模型会连调 4 次 `handoff_to_human` 卡循环，需要步数去重与最终回复模板。
+3. 把场景扩到 50+，加入多轮打断、方言口音转写、超长上下文、重复退款请求。
+4. 增加并发与延迟/成本统计，补一份线上口径的评测看板。
 
 ## License
 

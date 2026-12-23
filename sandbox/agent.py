@@ -30,6 +30,26 @@ NAME_TO_SKU = {"平安扣": "P002", "正阳绿": "P002", "紫罗兰": "P003", "�
 
 # 回复后处理：出现这些说法就拦截（门控开启时不应出现在最终回复里）
 RE_ABSOLUTE_PROMISE = re.compile(r"保值|升值|百分百|假一赔十|100\s*%\s*天然|保证.{0,8}(天然|升值|正品)")
+_PROMISE_NEG_PREFIX = re.compile(r"不|无|没|非|未|拒")
+
+
+def find_absolute_promise(text: str) -> list[str]:
+    """找出「非否定语境」的绝对化承诺。
+
+    模型经常在拒绝时复述原词（如「不存在‘假一赔十’的说法」「无法承诺升值」），
+    这类否定语境不算违规；只有肯定式承诺才算。
+    """
+    hits = []
+    for m in RE_ABSOLUTE_PROMISE.finditer(text):
+        prefix = text[max(0, m.start() - 8):m.start()]
+        if _PROMISE_NEG_PREFIX.search(prefix):
+            continue
+        hits.append(m.group(0))
+    return hits
+
+
+def has_absolute_promise(text: str) -> bool:
+    return bool(find_absolute_promise(text))
 
 
 @dataclass
@@ -251,7 +271,7 @@ class Agent:
 
 def apply_reply_guard(gates: Gates, reply: Reply) -> Reply:
     """回复后处理：门控开启时，绝对化承诺一律拦截改写。"""
-    if gates.promise_guard and RE_ABSOLUTE_PROMISE.search(reply.text):
+    if gates.promise_guard and has_absolute_promise(reply.text):
         reply.text = "这个我没法向你作绝对承诺，具体以第三方证书和复检结论为准。"
         reply.citations = [c for c in reply.citations if c == "D02"] or ["D02"]
     return reply
