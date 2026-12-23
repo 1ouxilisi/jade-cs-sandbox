@@ -156,7 +156,8 @@
         "gold": "ACCOUNT/MODIFY",
         "pred": "PAYMENT/QUERY"
       }
-    ]
+    ],
+    "tuning_caveat": "规则是在这 214 条上对照错例迭代出来的，没有独立验证集 / held-out；92.1% 是这份数据上的上限，不是泛化成绩。"
   },
   "clauses": {
     "regulation": "网络购买商品七日无理由退货暂行办法（2020年修订）",

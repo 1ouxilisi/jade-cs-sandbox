@@ -97,7 +97,8 @@ def render_markdown(intent: dict, clauses: dict) -> str:
     L.append("## 1. 意图路由（JDDC-Intent-v1）\n")
     L.append("- 数据：214 条来自京东客服语料（JDDC）的真实用户查询，9 个领域 / 17 个子意图；MIT 许可；标注方式为 AI 辅助标注 + 复核，非人工标注。")
     L.append(f"- 文件校验：sha256 `{JDDC_INTENT_SHA256}`")
-    L.append("- 方法：规则基线（关键词 + 句式），非 LLM、非训练模型。\n")
+    L.append("- 方法：规则基线（关键词 + 句式），非 LLM、非训练模型。")
+    L.append("- ⚠️ **调参泄漏**：这些规则是在这 214 条上对照错例迭代出来的，没有留出独立验证集或 held-out；92.1% 应视为这份数据上的上限，不是泛化成绩。\n")
     L.append("| 指标 | 规则基线 | 多数类基线 |")
     L.append("| --- | --- | --- |")
     L.append(f"| 领域准确率 | {intent['primary_accuracy']:.1%} | {intent['majority_domain_baseline']['accuracy']:.1%}（全猜 {intent['majority_domain_baseline']['label']}） |")
@@ -129,6 +130,7 @@ def render_markdown(intent: dict, clauses: dict) -> str:
         L.append(f"- {m['query']}（gold {m['gold']}，rank {m['rank']}，top3 {m['top3']}）")
     L.append("")
     L.append("## 口径与限制\n")
+    L.append("- 意图路由规则在 214 条测试集上迭代过（无 held-out），92.1% 偏乐观；它只能证明「规则可做到这个水平」，不能证明泛化。")
     L.append("- 意图标签来自第三方标注方案（AI 辅助 + 复核），不是人工金标；它反映的是该数据集的分类口径。")
     L.append("- 条文检索的问题是自拟的 18 条，覆盖面小；Hit@1 未到 100%，失败样例原样保留。")
     L.append("- 规则基线和检索都不代表 LLM 能力；它们给后续接模型留一个可复跑的下限。")
@@ -145,8 +147,9 @@ def main():
     assert actual_sha == JDDC_INTENT_SHA256, f"intent_test.jsonl sha mismatch: {actual_sha}"
     intent = evaluate_intents(load_jddc_intent())
     clauses = eval_clauses()
+    intent["tuning_caveat"] = "规则是在这 214 条上对照错例迭代出来的，没有独立验证集 / held-out；92.1% 是这份数据上的上限，不是泛化成绩。"
     summary = {
-        "intent": {k: intent[k] for k in ("n", "primary_accuracy", "action_accuracy", "joint_accuracy", "primary_macro_f1", "error_count")},
+        "intent": {k: intent[k] for k in ("n", "primary_accuracy", "action_accuracy", "joint_accuracy", "primary_macro_f1", "error_count", "tuning_caveat")},
         "clauses": {k: clauses[k] for k in ("article_count", "queries", "hit@1", "hit@3", "mrr", "out_of_scope_refused", "false_refusals_in_domain")},
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
