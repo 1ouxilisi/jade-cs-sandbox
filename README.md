@@ -22,6 +22,19 @@
 
 完整对话证据见 [`reports/eval_report.md`](reports/eval_report.md)，机器可读结果见 [`reports/eval_report.json`](reports/eval_report.json)。
 
+## 公开数据对照（真实公开数据，非自造）
+
+仿真业务世界之外，另接了两份可追溯的公开数据做对照，报告见 [`reports/public_eval_report.md`](reports/public_eval_report.md)：
+
+| 公开数据 | 规模 | 评测（规则基线） | 多数类基线 |
+| --- | --- | --- | --- |
+| [JDDC-Intent-v1](https://github.com/shaoshiq7/JDDC-Intent-v1)（MIT，京东客服语料衍生意图基准） | 214 条真实查询 / 9 领域 / 17 子意图 | 领域准确率 97.7%、Macro-F1 0.972；领域+动作联合准确率 92.1%（197/214） | 领域 25.2%、联合 11.2% |
+| [网络购买商品七日无理由退货暂行办法（2020 修订）](https://www.gov.cn/zhengce/zhengceku/2020-11/03/content_5557118.htm) | 38 条法条 | 18 条自拟问题：Hit@1 72.2%、Hit@3 83.3%、MRR 0.78；阈值 1.5 下超范围拒答 5/5 | — |
+
+- 意图评测是**规则基线**（关键词 + 句式），不是 LLM、不是训练模型；给后续接模型留一个可复跑的下限。
+- 法条检索的问题为自拟，法条为公开原文；失败样例（如「买了衣服洗过还能无理由退吗」未命中）原样保留。
+- JDDC-Intent-v1 的标签由原作者 AI 辅助标注 + 复核，**不是人工金标**；全部细节见 [`data/public/README.md`](data/public/README.md)。
+
 ## 仿真世界的内容
 
 - 3 个客户、6 件翡翠商品、6 笔订单（含运输中 / 已签收 / 超 7 天 / 改圈口定制 / 他人订单）
@@ -49,9 +62,10 @@
 
 ```bash
 pip install -r requirements.txt
-python -m sandbox.eval --print   # 终端看对比数字
-python -m sandbox.eval           # 重新生成 reports/eval_report.{json,md}
-pytest -q                        # 13 个测试
+python -m sandbox.eval --print   # 仿真场景：门控消融数字
+python -m sandbox.eval           # 生成 reports/eval_report.{json,md}
+python -m sandbox.public_eval    # 公开数据：意图路由 + 法条检索，生成 reports/public_eval_report.{json,md}
+pytest -q                        # 17 个测试
 ```
 
 ## 目录
@@ -63,23 +77,27 @@ sandbox/
   tools.py       工具 + 门控 + 审计日志
   agent.py       多轮策略 Agent（离线确定性版）
   sim_users.py   12 个仿真场景
-  eval.py        评测器 + 消融报告
-reports/         自动生成的评测报告
+  eval.py        仿真评测器 + 消融报告
+  intent_router.py  规则意图路由（JDDC-Intent-v1 对照基线）
+  public_data.py / public_eval.py  公开数据加载与评测
+reports/         自动生成的评测报告（仿真 + 公开数据）
 data/world.json  仿真世界快照（便于审阅）
+data/public/     公开数据原件 + 来源、许可、校验和说明
 tests/           pytest
 docs/            迭代记录
 ```
 
 ## 明确限制（不要当成已经证明的东西）
 
-- **不是 LLM 跑出来的数字**：离线策略是确定性脚本，保证可复跑；它验证门控和评测框架，不验证某个模型能力。接真实 LLM 时替换 `Agent._decide`，门控层不动。
+- **不是 LLM 跑出来的数字**：离线策略和意图路由都是确定性规则，保证可复跑；验证的是门控、评测框架与规则基线，不验证某个模型能力。接真实 LLM 时替换 `Agent._decide`，门控层不动。
+- **公开数据不等于真实客户**：JDDC 意图基准只覆盖意图分类；法条检索的 18 条问题是自拟的；两者都没有接入本沙盒的工具调用链路。
 - **场景和用户是脚本写的**：16 轮远不足以覆盖真实客服的长尾，也不代表线上分布。
 - **没有并发、成本、延迟、多语言**：这些不在本轮范围内。
 - **仿真不能替代真实试点**：真实客户、真实资料、真实故障仍待补充。
 
 ## 下一步迭代
 
-1. 接真实 LLM（OpenAI 兼容接口）跑同一套 12 场景，记录模型自身违规率 vs 门控后违规率。
+1. 接真实 LLM（OpenAI 兼容接口）跑同一套 12 场景和 214 条意图基准，把规则基线与 LLM 放在同一张表里。
 2. 把场景扩到 50+，加入多轮打断、方言口音转写、超长上下文、重复退款请求。
 3. 增加并发与延迟/成本统计，补一份线上口径的评测看板。
 4. 找 1 个真实小商家试点，把仿真结论和真实反馈分开写。

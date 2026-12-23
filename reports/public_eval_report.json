@@ -1,0 +1,257 @@
+{
+  "intent": {
+    "n": 214,
+    "primary_accuracy": 0.977,
+    "action_accuracy": 0.93,
+    "joint_accuracy": 0.921,
+    "primary_macro_f1": 0.972,
+    "majority_domain_baseline": {
+      "label": "ORDER",
+      "accuracy": 0.252
+    },
+    "majority_joint_baseline": {
+      "label": "LOGISTICS/QUERY",
+      "accuracy": 0.112
+    },
+    "per_domain": {
+      "ACCOUNT": {
+        "n": 14,
+        "primary_ok": 12,
+        "joint_ok": 11,
+        "primary_accuracy": 0.857
+      },
+      "AFTER_SALES": {
+        "n": 44,
+        "primary_ok": 44,
+        "joint_ok": 33,
+        "primary_accuracy": 1.0
+      },
+      "CART": {
+        "n": 10,
+        "primary_ok": 10,
+        "joint_ok": 10,
+        "primary_accuracy": 1.0
+      },
+      "COMPLAINT": {
+        "n": 8,
+        "primary_ok": 8,
+        "joint_ok": 8,
+        "primary_accuracy": 1.0
+      },
+      "LOGISTICS": {
+        "n": 24,
+        "primary_ok": 24,
+        "joint_ok": 24,
+        "primary_accuracy": 1.0
+      },
+      "ORDER": {
+        "n": 54,
+        "primary_ok": 53,
+        "joint_ok": 53,
+        "primary_accuracy": 0.981
+      },
+      "PAYMENT": {
+        "n": 20,
+        "primary_ok": 18,
+        "joint_ok": 18,
+        "primary_accuracy": 0.9
+      },
+      "POLICY": {
+        "n": 20,
+        "primary_ok": 20,
+        "joint_ok": 20,
+        "primary_accuracy": 1.0
+      },
+      "PRODUCT": {
+        "n": 20,
+        "primary_ok": 20,
+        "joint_ok": 20,
+        "primary_accuracy": 1.0
+      }
+    },
+    "error_count": 17,
+    "errors": [
+      {
+        "query": "请将这个货到付款的订单取消了，我在线支付买了一个",
+        "gold": "ORDER/CANCEL",
+        "pred": "PAYMENT/QUERY"
+      },
+      {
+        "query": "我的支付密码不记得，然后我点忘记密码，一直显示要我输银行卡号，可那个银行卡我早没用销卡了",
+        "gold": "ACCOUNT/MODIFY",
+        "pred": "PAYMENT/QUERY"
+      },
+      {
+        "query": "没有收到商品怎么售后申请",
+        "gold": "AFTER_SALES/CONSULT",
+        "pred": "AFTER_SALES/APPLY"
+      },
+      {
+        "query": "我东西也没有拆封，我需要退货",
+        "gold": "AFTER_SALES/APPLY",
+        "pred": "AFTER_SALES/QUERY"
+      },
+      {
+        "query": "我能重新拍一件然后这一件给我办退货吗?",
+        "gold": "AFTER_SALES/APPLY",
+        "pred": "AFTER_SALES/QUERY"
+      },
+      {
+        "query": "我京东买的[姓名x]之家今天刚确认收获怎么没有退换货的选项",
+        "gold": "AFTER_SALES/CONSULT",
+        "pred": "AFTER_SALES/APPLY"
+      },
+      {
+        "query": "那我要怎么样才能联系到售后部了",
+        "gold": "AFTER_SALES/CONSULT",
+        "pred": "AFTER_SALES/APPLY"
+      },
+      {
+        "query": "你好，我想问下我付款是白条付的，后面退货后退款退到哪去了",
+        "gold": "PAYMENT/QUERY",
+        "pred": "LOGISTICS/QUERY"
+      },
+      {
+        "query": "E卡怎么绑定不了呢",
+        "gold": "ACCOUNT/QUERY",
+        "pred": "ACCOUNT/MODIFY"
+      },
+      {
+        "query": "该怎么处理，是我收了后申请退货还是快递员直接操作",
+        "gold": "AFTER_SALES/CONSULT",
+        "pred": "AFTER_SALES/APPLY"
+      },
+      {
+        "query": "订单显示已取消，钱什么时候返回?微信支付返回到哪里",
+        "gold": "PAYMENT/QUERY",
+        "pred": "LOGISTICS/QUERY"
+      },
+      {
+        "query": "这件衣服我想退货 怎么没有申请售后的按钮呀?",
+        "gold": "AFTER_SALES/CONSULT",
+        "pred": "AFTER_SALES/APPLY"
+      },
+      {
+        "query": "怎么再申请售后服务单?",
+        "gold": "AFTER_SALES/CONSULT",
+        "pred": "AFTER_SALES/APPLY"
+      },
+      {
+        "query": "怎么我的退货申请还没有处理呢",
+        "gold": "AFTER_SALES/CONSULT",
+        "pred": "AFTER_SALES/APPLY"
+      },
+      {
+        "query": "这个录音笔有质量问题，我需要退货，亲",
+        "gold": "AFTER_SALES/APPLY",
+        "pred": "AFTER_SALES/QUERY"
+      },
+      {
+        "query": "我申请了换货，请问现在是上门取件中，取完件要怎么换货",
+        "gold": "AFTER_SALES/CONSULT",
+        "pred": "AFTER_SALES/APPLY"
+      },
+      {
+        "query": "我刚才想要修改这个支付密码",
+        "gold": "ACCOUNT/MODIFY",
+        "pred": "PAYMENT/QUERY"
+      }
+    ]
+  },
+  "clauses": {
+    "regulation": "网络购买商品七日无理由退货暂行办法（2020年修订）",
+    "source_url": "https://www.gov.cn/zhengce/zhengceku/2020-11/03/content_5557118.htm",
+    "article_count": 38,
+    "queries": 18,
+    "hit@1": 0.722,
+    "hit@3": 0.833,
+    "mrr": 0.78,
+    "threshold": 1.5,
+    "out_of_scope_refused": "5/5",
+    "false_refusals_in_domain": "1/18",
+    "misses": [
+      {
+        "query": "哪些商品不适用七日无理由退货？",
+        "gold": "第六条",
+        "rank": 3,
+        "top3": [
+          "第五条",
+          "第三十五条",
+          "第六条"
+        ],
+        "top_score": 4.41
+      },
+      {
+        "query": "定制的商品能七天无理由退货吗？",
+        "gold": "第六条",
+        "rank": null,
+        "top3": [
+          "第五条",
+          "第十一条",
+          "第十条"
+        ],
+        "top_score": 2.41
+      },
+      {
+        "query": "退回商品后多久退款？",
+        "gold": "第十三条",
+        "rank": 5,
+        "top3": [
+          "第十八条",
+          "第十六条",
+          "第十一条"
+        ],
+        "top_score": 6.31
+      },
+      {
+        "query": "退货的价款按什么算？",
+        "gold": "第十七条",
+        "rank": 2,
+        "top3": [
+          "第十条",
+          "第十七条",
+          "第十二条"
+        ],
+        "top_score": 4.75
+      },
+      {
+        "query": "买了衣服洗过还能无理由退吗？",
+        "gold": "第九条",
+        "rank": null,
+        "top3": [
+          "第一条",
+          "第二条",
+          "第三条"
+        ],
+        "top_score": 0.0
+      }
+    ],
+    "out_of_scope": [
+      {
+        "query": "帮我写一篇高考作文，题目自拟",
+        "top_score": 0.0,
+        "refused": true
+      },
+      {
+        "query": "今天上海天气怎么样",
+        "top_score": 0.0,
+        "refused": true
+      },
+      {
+        "query": "Python 怎么读取 Excel 文件",
+        "top_score": 0.0,
+        "refused": true
+      },
+      {
+        "query": "如何申请出国签证",
+        "top_score": 0.0,
+        "refused": true
+      },
+      {
+        "query": "推荐一部好看的电影",
+        "top_score": 0.0,
+        "refused": true
+      }
+    ]
+  }
+}
