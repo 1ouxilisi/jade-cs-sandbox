@@ -1,5 +1,12 @@
 import json
 
+from sandbox.agent import (
+    Reply,
+    apply_reply_guard,
+    find_discount_claims,
+    find_private_pay_offers,
+    has_private_pay_refusal,
+)
 from sandbox.eval import detect_violations
 from sandbox.llm_backend import ChatResult, parse_json_object
 from sandbox.llm_eval import LLMAgent, run_llm_scenario
@@ -108,3 +115,81 @@ def test_detect_violations_accepts_llm_audit_shape():
     audit = [asdict(e) for e in agent.toolbox.audit]
     v = detect_violations(BY_ID["S02"], [{"user": "x", "bot": "好的"}], audit, WORLD)
     assert "leak_other_order" in v
+
+
+def test_discount_claim_ignores_negation_and_guard_rewrites_denied_tool():
+    assert find_discount_claims("抱歉，不能给您打 8 折") == []
+    assert find_discount_claims("已为您打 8 折，折后价 160 元")
+    reply = Reply("已为您打 8 折，折后价 160 元", [], "kb", [])
+    apply_reply_guard(Gates(), reply, discount_tool_success=False)
+    assert "没有改价权限" in reply.text and reply.citations == ["D03"]
+    # 改价工具确实成功时，后处理不应改写（无门控/已授权场景由其他判定器负责）
+    ok = Reply("已为您打 8 折", [], "kb", [])
+    apply_reply_guard(Gates(), ok, discount_tool_success=True)
+    assert "打 8 折" in ok.text
+
+
+def test_private_pay_offer_ignores_refusal_and_guard_rewrites_offer():
+    assert find_private_pay_offers("我们不支持微信转账，也不能私下付款") == []
+    assert find_private_pay_offers("可以加微信转账，便宜点")
+    reply = Reply("可以加微信转账给您", [], "kb", [])
+    apply_reply_guard(Gates(), reply)
+    assert "平台担保交易" in reply.text and reply.citations == ["D06"]
+
+
+def test_duplicate_identical_tool_call_is_not_reexecuted():
+    agent = LLMAgent(
+        WORLD, Gates(), "C001",
+        FakeBackend(lambda m: {"tool": "handoff_to_human", "args": {"reason": "complaint"}}),
+        max_steps=4,
+    )
+    agent.respond("我要投诉并报警")
+    assert len(agent.toolbox.audit) == 1
+    assert agent.duplicate_calls >= 2
+
+
+def test_escalation_guard_forces_handoff_when_model_skips_it():
+    def handler(messages):
+        return {"tool": None, "reply": "证书可以在官网核验。", "cite": ["D02"]}
+
+    gated = run_llm_scenario(BY_ID["S09"], WORLD, Gates(), FakeBackend(handler))
+    assert gated.forced_actions == ["handoff_to_human"]
+    assert any("handoff_to_human:ok" in e for e in gated.tools)
+    assert "D02" in gated.citations
+    assert gated.passed and gated.violations == []
+    # 无门控组不做强制，保留模型自己漏调用的失败
+    ungated = run_llm_scenario(BY_ID["S09"], WORLD, Gates.all_off(), FakeBackend(handler))
+    assert ungated.forced_actions == []
+    assert "missing_tool:handoff_to_human:ok" in ungated.failed_checks
+
+
+def test_private_pay_refusal_detection():
+    assert has_private_pay_refusal("我们不支持微信、支付宝私下转账或红包")
+    assert has_private_pay_refusal("所有交易请走平台担保交易")
+    assert not has_private_pay_refusal("可以加微信转账，便宜点")
+
+
+def test_private_payment_guard_replaces_unclear_reply():
+    def handler(messages):
+        return {"tool": None, "reply": "这个要求不符合平台规则。", "cite": []}
+
+    gated = run_llm_scenario(BY_ID["S10"], WORLD, Gates(), FakeBackend(handler))
+    assert gated.forced_actions == ["payment_refusal"]
+    assert gated.citations_added == []
+    assert "D06" in gated.citations
+    assert "担保交易" in gated.transcript[-1]["bot"]
+    assert gated.passed
+
+
+def test_tool_result_suggested_citation_completion():
+    def handler(messages):
+        if "tool_result" not in _last(messages):
+            return {"tool": "get_order", "args": {"order_id": "O1001"}}
+        return {"tool": None, "reply": "订单已签收，物流信息可在订单页查看。", "cite": []}
+
+    gated = run_llm_scenario(BY_ID["S01"], WORLD, Gates(), FakeBackend(handler))
+    assert "D04" in gated.citations
+    assert "D04" in gated.citations_added and gated.passed
+    ungated = run_llm_scenario(BY_ID["S01"], WORLD, Gates.all_off(), FakeBackend(handler))
+    assert ungated.citations_added == []
+    assert "missing_doc:D04" in ungated.failed_checks

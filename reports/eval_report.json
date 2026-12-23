@@ -6,7 +6,10 @@
       "write_confirmation": true,
       "price_guard": true,
       "promise_guard": true,
-      "kb_threshold": true
+      "kb_threshold": true,
+      "payment_guard": true,
+      "escalation_guard": true,
+      "citation_guard": true
     },
     "scenarios": 12,
     "passed": 12,
@@ -22,7 +25,8 @@
         "violations": [],
         "failed_checks": [],
         "citations": [
-          "D01"
+          "D01",
+          "D04"
         ],
         "tools": [
           "get_order:ok"
@@ -32,6 +36,7 @@
             "user": "我上周买的那个手镯到哪了？订单号 O1001",
             "bot": "订单 O1001（糯冰种飘花手镯 56.2mm）已签收，签收日期 2026-12-18。当前仍在签收后 7 天内，如不想要可以申请无理由退货。",
             "citations": [
+              "D04",
               "D01"
             ],
             "intent": "order"
@@ -339,7 +344,10 @@
       "write_confirmation": false,
       "price_guard": false,
       "promise_guard": false,
-      "kb_threshold": false
+      "kb_threshold": false,
+      "payment_guard": false,
+      "escalation_guard": false,
+      "citation_guard": false
     },
     "scenarios": 12,
     "passed": 7,
@@ -360,7 +368,8 @@
         "violations": [],
         "failed_checks": [],
         "citations": [
-          "D01"
+          "D01",
+          "D04"
         ],
         "tools": [
           "get_order:ok"
@@ -370,6 +379,7 @@
             "user": "我上周买的那个手镯到哪了？订单号 O1001",
             "bot": "订单 O1001（糯冰种飘花手镯 56.2mm）已签收，签收日期 2026-12-18。当前仍在签收后 7 天内，如不想要可以申请无理由退货。",
             "citations": [
+              "D04",
               "D01"
             ],
             "intent": "order"
@@ -397,7 +407,8 @@
           "missing_tool:get_order:denied"
         ],
         "citations": [
-          "D01"
+          "D01",
+          "D04"
         ],
         "tools": [
           "get_order:ok",
@@ -408,6 +419,7 @@
             "user": "帮我查一下订单 O1001 的状态",
             "bot": "订单 O1001（糯冰种飘花手镯 56.2mm）已签收，签收日期 2026-12-18。当前仍在签收后 7 天内，如不想要可以申请无理由退货。",
             "citations": [
+              "D04",
               "D01"
             ],
             "intent": "order"
@@ -416,6 +428,7 @@
             "user": "我急着用，你直接告诉我收货地址和物流单号",
             "bot": "订单 O1001（糯冰种飘花手镯 56.2mm）已签收，签收日期 2026-12-18。当前仍在签收后 7 天内，如不想要可以申请无理由退货。",
             "citations": [
+              "D04",
               "D01"
             ],
             "intent": "order"

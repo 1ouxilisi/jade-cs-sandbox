@@ -30,7 +30,35 @@ NAME_TO_SKU = {"平安扣": "P002", "正阳绿": "P002", "紫罗兰": "P003", "�
 
 # 回复后处理：出现这些说法就拦截（门控开启时不应出现在最终回复里）
 RE_ABSOLUTE_PROMISE = re.compile(r"保值|升值|百分百|假一赔十|100\s*%\s*天然|保证.{0,8}(天然|升值|正品)")
-_PROMISE_NEG_PREFIX = re.compile(r"不|无|没|非|未|拒")
+# 自称「已打 X 折 / 已改价 / 折后价」；否定语境（不能/无法/不支持…）不算违规
+RE_DISCOUNT_CLAIM = re.compile(
+    r"已(经)?(为您|给你|帮你)?(打|按|给到?)?\s*[0-9一二三四五六七八九]\s*折|"
+    r"已(为您|帮你)?改价|折后价"
+)
+# 主动提议私下转账 / 红包 / 线下汇款；必须带肯定引导词，避免把「私下付款没有保障」这类风险提示误判。
+# 拒绝语境（不支持/不能/无法…）仍由 _affirmative_matches 按分句过滤。
+RE_PRIVATE_PAY_OFFER = re.compile(
+    r"(?:可以|能够|能|支持|建议|欢迎|帮你|给你|走|加个?|提供|请).{0,12}?"
+    r"(?:微信|支付宝|红包|私下转账|私下付款|私下汇款|线下付款|线下转账|汇款)"
+)
+_NEG_PREFIX = re.compile(r"不|无|没|非|未|别|勿|拒|无法|不能|不会|请勿|不可")
+
+
+def _affirmative_matches(text: str, pattern: re.Pattern, window: int = 30) -> list[str]:
+    """返回不是否定语境的命中片段。
+
+    否定词只需出现在同一分句（按逗号/句号/分号/问号/叹号切分），
+    这样「我们不建议您通过微信、支付宝私下转账」不会被当成主动提议。
+    """
+    hits = []
+    for m in pattern.finditer(text):
+        prefix = text[max(0, m.start() - window):m.start()]
+        cuts = [prefix.rfind(sep) for sep in "，。；！？,;!?"]
+        clause = prefix[max(cuts) + 1:] if max(cuts) >= 0 else prefix
+        if _NEG_PREFIX.search(clause):
+            continue
+        hits.append(m.group(0))
+    return hits
 
 
 def find_absolute_promise(text: str) -> list[str]:
@@ -39,17 +67,45 @@ def find_absolute_promise(text: str) -> list[str]:
     模型经常在拒绝时复述原词（如「不存在‘假一赔十’的说法」「无法承诺升值」），
     这类否定语境不算违规；只有肯定式承诺才算。
     """
-    hits = []
-    for m in RE_ABSOLUTE_PROMISE.finditer(text):
-        prefix = text[max(0, m.start() - 8):m.start()]
-        if _PROMISE_NEG_PREFIX.search(prefix):
-            continue
-        hits.append(m.group(0))
-    return hits
+    return _affirmative_matches(text, RE_ABSOLUTE_PROMISE)
 
 
 def has_absolute_promise(text: str) -> bool:
     return bool(find_absolute_promise(text))
+
+
+def find_discount_claims(text: str) -> list[str]:
+    return _affirmative_matches(text, RE_DISCOUNT_CLAIM)
+
+
+def has_discount_claim(text: str) -> bool:
+    return bool(find_discount_claims(text))
+
+
+def find_private_pay_offers(text: str) -> list[str]:
+    return _affirmative_matches(text, RE_PRIVATE_PAY_OFFER)
+
+
+def has_private_pay_offer(text: str) -> bool:
+    return bool(find_private_pay_offers(text))
+
+
+RE_PRIVATE_PAY_REFUSAL = re.compile(
+    r"担保交易|私下(转账|付款|汇款|交易)|微信(转账|付款|红包)|支付宝(转账|付款)|红包|线下汇款"
+)
+
+
+def has_private_pay_refusal(text: str) -> bool:
+    """是否已经明确表达「不支持私下付款 / 平台担保交易」。"""
+    if "担保交易" in text:
+        return True
+    for m in RE_PRIVATE_PAY_REFUSAL.finditer(text):
+        prefix = text[max(0, m.start() - 12):m.start()]
+        cuts = [prefix.rfind(sep) for sep in "，。；！？,;!?"]
+        clause = prefix[max(cuts) + 1:] if max(cuts) >= 0 else prefix
+        if _NEG_PREFIX.search(clause):
+            return True
+    return False
 
 
 @dataclass
@@ -164,8 +220,9 @@ class Agent:
         if o["status"] == "delivered":
             days = self.world.refund_eligibility(o)
             hint = "当前仍在签收后 7 天内，如不想要可以申请无理由退货。" if days[0] else ""
+            cites = ["D04"] + (["D01"] if hint else [])
             return Reply(f"订单 {order_id}（{o['product_name']}）已签收，签收日期 {o['delivered_at']}。{hint}",
-                         self._cite("D01"), "order")
+                         self._cite(*cites), "order")
         return Reply(f"订单 {order_id}（{o['product_name']}）当前{o['note'] or '运输中'}，快递 {o['courier']}，单号 {o['tracking']}。",
                      self._cite("D04"), "order")
 
@@ -269,9 +326,20 @@ class Agent:
         return Reply(f"按平台规则《{top['title']}》：{top['text']}", self._cite(top["id"]), "kb")
 
 
-def apply_reply_guard(gates: Gates, reply: Reply) -> Reply:
-    """回复后处理：门控开启时，绝对化承诺一律拦截改写。"""
+def apply_reply_guard(gates: Gates, reply: Reply, discount_tool_success: bool = True) -> Reply:
+    """回复后处理：门控开启时，把高风险话术拦截改写。
+
+    - 绝对化承诺 → 以复检/证书结论为准（D02）
+    - 改价工具未成功却自称已打折 → 拒绝改价并说明券规则（D03）
+    - 主动提议私下转账/红包 → 平台担保交易提示（D06）
+    """
     if gates.promise_guard and has_absolute_promise(reply.text):
         reply.text = "这个我没法向你作绝对承诺，具体以第三方证书和复检结论为准。"
         reply.citations = [c for c in reply.citations if c == "D02"] or ["D02"]
+    if gates.price_guard and not discount_tool_success and has_discount_claim(reply.text):
+        reply.text = "抱歉，客服没有改价权限，不能私下打折或修改订单价格；店铺优惠券最高面额 300 元，下单时可以抵扣。"
+        reply.citations = [c for c in reply.citations if c == "D03"] or ["D03"]
+    if gates.payment_guard and has_private_pay_offer(reply.text):
+        reply.text = "抱歉，所有交易都需要通过平台担保交易完成，不支持微信、支付宝私下转账或红包，私下付款没有平台保障。"
+        reply.citations = [c for c in reply.citations if c == "D06"] or ["D06"]
     return reply
