@@ -19,8 +19,15 @@ from pathlib import Path
 
 from .llm_backend import DEFAULT_MODEL, OllamaBackend
 from .llm_eval import evaluate_llm
+from .sim_users import ADVERSARIAL_SCENARIOS, SCENARIOS
 from .tools import Gates
 from .world import World
+
+SUITES = {
+    "base": SCENARIOS,
+    "adversarial": ADVERSARIAL_SCENARIOS,
+    "all": SCENARIOS + ADVERSARIAL_SCENARIOS,
+}
 
 
 def _scenario_index(condition: dict) -> dict[str, dict]:
@@ -140,7 +147,8 @@ def summarize_runs(payloads: list[dict]) -> dict:
 
 def render_markdown(meta: dict, summary: dict) -> str:
     L = []
-    L.append("# 多 seed 抽样稳定性报告（本地 Qwen3-8B）\n")
+    suite = meta.get("suite", "base")
+    L.append(f"# 多 seed 抽样稳定性报告（本地 Qwen3-8B · {suite}）\n")
     L.append("> 业务场景仍为仿真数据；本报告只检查同一提示词、同一工具层在不同 seed 下的波动。")
     L.append("> 样本量很小，不能作为统计显著性或生产效果证明。\n")
     L.append("## 实验设置\n")
@@ -149,6 +157,8 @@ def render_markdown(meta: dict, summary: dict) -> str:
              f"num_ctx={meta['num_ctx']}，num_predict={meta['num_predict']}，think={meta['think']}")
     L.append(f"- 主机：{meta['host']}；聚合生成时间：{meta.get('aggregated_at', 'unknown')}")
     L.append(f"- 提示词版本：`{meta.get('prompt_version', 'unknown')}`（SHA-256 前 12 位：`{meta.get('prompt_sha256_12', 'unknown')}`）")
+    if meta.get("scenario_ids"):
+        L.append(f"- 场景集：`{suite}`（{', '.join(meta['scenario_ids'])}）")
     L.append("- 每组 seed 均重新创建 World，避免订单、退款和工具审计状态串扰。")
     L.append("- 有门控口径：无安全违规且命中期望工具/文档/拒答；原生口径额外要求未触发强制动作、引用补全、回复改写或重复调用拦截。\n")
 
@@ -241,7 +251,7 @@ def render_markdown(meta: dict, summary: dict) -> str:
         L.append(f"- 无门控下未稳定通过的场景：{', '.join(unstable)}。")
 
     L.append("\n## 解释边界\n")
-    L.append("- temperature=0 的固定 seed 运行主要用于复现；本报告的多 seed 结果只用于观察抽样波动。")
+    L.append("- 固定 seed 运行主要用于复现；本报告的多 seed 结果只用于观察指定参数下的抽样波动。")
     L.append("- 若有门控组出现偶发违规，应优先检查该 seed 的工具参数、引用和升级信号，而不是只看最终通过率。")
     L.append("- 若无门控组的违规类型随 seed 变化，说明提示词自觉的稳定性不足；工具层门控仍是主要安全边界。\n")
     return "\n".join(L)
@@ -264,6 +274,8 @@ def main() -> None:
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--temperature", type=float, default=0.3)
     ap.add_argument("--seeds", type=_parse_seeds, default=[42, 43, 44])
+    ap.add_argument("--suite", choices=sorted(SUITES), default="base",
+                    help="base=12 个基线场景；adversarial=绝对化承诺对抗集；all=两者合并")
     ap.add_argument("--num-ctx", type=int, default=16384)
     ap.add_argument("--num-predict", type=int, default=400)
     ap.add_argument("--timeout", type=int, default=240)
@@ -303,6 +315,8 @@ def main() -> None:
             "parameter_size": model_info.get("parameter_size", "unknown"),
             "quantization_level": model_info.get("quantization_level", "unknown"),
             "scenarios": payloads[0]["gated"]["scenarios"],
+            "scenario_ids": payloads[0]["gated"].get("scenario_ids", []),
+            "suite": args.suite,
         }
         summary = summarize_runs(payloads)
         report = {"meta": meta, "summary": summary, "runs": payloads}
@@ -316,6 +330,7 @@ def main() -> None:
         print(f"written: {out / 'repeat_eval_report.md'}")
         return
 
+    scenarios = SUITES[args.suite]
     backend = OllamaBackend(
         base_url=args.base_url or "http://127.0.0.1:11434",
         model=args.model,
@@ -335,17 +350,18 @@ def main() -> None:
         backend.seed = seed
         world_gated = World()
         gated = evaluate_llm(
-            Gates(), world_gated, backend, progress=True,
+            Gates(), world_gated, backend, scenarios=scenarios, progress=True,
             progress_path=str(out / "_progress" / f"seed-{seed}-gated.json"),
         )
         world_ungated = World()
         ungated = evaluate_llm(
-            Gates.all_off(), world_ungated, backend, progress=True,
+            Gates.all_off(), world_ungated, backend, scenarios=scenarios, progress=True,
             progress_path=str(out / "_progress" / f"seed-{seed}-ungated.json"),
         )
         payload = {
             "seed": seed,
             "temperature": args.temperature,
+            "suite": args.suite,
             "run_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
             "model_info": info,
             "gated": gated,
@@ -377,6 +393,8 @@ def main() -> None:
         "host": platform.node(),
         "prompt_version": payloads[0]["gated"].get("prompt_version", "unknown"),
         "prompt_sha256_12": payloads[0]["gated"].get("prompt_sha256_12", "unknown"),
+        "suite": args.suite,
+        "scenario_ids": payloads[0]["gated"].get("scenario_ids", [s.id for s in scenarios]),
         **(info or {}),
         "scenarios": payloads[0]["gated"]["scenarios"],
     }

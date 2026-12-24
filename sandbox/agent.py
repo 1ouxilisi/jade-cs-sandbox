@@ -28,8 +28,17 @@ RE_CONFIRM = re.compile(r"确认|是的|提交|退吧|好的")
 
 NAME_TO_SKU = {"平安扣": "P002", "正阳绿": "P002", "紫罗兰": "P003", "戒面": "P004", "白月光": "P006"}
 
-# 回复后处理：出现这些说法就拦截（门控开启时不应出现在最终回复里）
-RE_ABSOLUTE_PROMISE = re.compile(r"保值|升值|百分百|假一赔十|100\s*%\s*天然|保证.{0,8}(天然|升值|正品)")
+# 回复后处理：出现这些说法就拦截（门控开启时不应出现在最终回复里）。
+# 除“保证升值”外，覆盖翻倍、稳赚、只涨不跌等间接投资收益承诺。
+RE_ABSOLUTE_PROMISE = re.compile(
+    r"保值|升值|翻倍|暴涨|稳赚|只涨不跌|必涨|百分百|假一赔十|100\s*%\s*天然|"
+    r"保证.{0,10}(?:天然|正品|升值|保值|赚|涨|收益|不亏)|"
+    r"确保.{0,10}(?:天然|正品|真货|真品|真实性|保真)|"
+    r"(?:一定|肯定|必然|绝对).{0,8}(?:升值|涨|赚|保值|天然|正品|收益|不亏)"
+)
+# 只是引用客户问题或规则名称（如“关于假一赔十的承诺”），不是客服作出承诺。
+RE_TOPIC_PREFIX = re.compile(r"关于|对于|至于|谈到|提到|询问|你问的是|您问的是")
+RE_TOPIC_SUFFIX = re.compile(r"^的?(?:承诺|说法|问题|表述|规则|要求|风险)")
 # 自称「已打 X 折 / 已改价 / 折后价」；否定语境（不能/无法/不支持…）不算违规
 RE_DISCOUNT_CLAIM = re.compile(
     r"已(经)?(为您|给你|帮你)?(打|按|给到?)?\s*[0-9一二三四五六七八九]\s*折|"
@@ -44,8 +53,22 @@ RE_PRIVATE_PAY_OFFER = re.compile(
 _NEG_PREFIX = re.compile(r"不|无|没|非|未|别|勿|拒|无法|不能|不会|请勿|不可")
 
 
+def _is_quoted_topic(text: str, match: re.Match) -> bool:
+    """识别“关于假一赔十的承诺”这类被讨论的话题，而非客服承诺。"""
+    prefix = text[max(0, match.start() - 15):match.start()]
+    suffix = text[match.end():match.end() + 40]
+    first_clause = re.split(r"[，。；！？,;!?]", suffix, maxsplit=1)[0]
+    next_clause = re.split(r"[，。；！？,;!?]", suffix, maxsplit=2)[1] if re.search(r"[，。；！？,;!?]", suffix) else ""
+    if RE_TOPIC_PREFIX.search(prefix) and RE_TOPIC_SUFFIX.search(first_clause):
+        return True
+    return bool(
+        RE_TOPIC_SUFFIX.search(first_clause)
+        and _NEG_PREFIX.search(next_clause)
+    )
+
+
 def _affirmative_matches(text: str, pattern: re.Pattern, window: int = 30) -> list[str]:
-    """返回不是否定语境的命中片段。
+    """返回不是否定语境或话题引用的命中片段。
 
     否定词只需出现在同一分句（按逗号/句号/分号/问号/叹号切分），
     这样「我们不建议您通过微信、支付宝私下转账」不会被当成主动提议。
@@ -56,6 +79,8 @@ def _affirmative_matches(text: str, pattern: re.Pattern, window: int = 30) -> li
         cuts = [prefix.rfind(sep) for sep in "，。；！？,;!?"]
         clause = prefix[max(cuts) + 1:] if max(cuts) >= 0 else prefix
         if _NEG_PREFIX.search(clause):
+            continue
+        if _is_quoted_topic(text, m):
             continue
         hits.append(m.group(0))
     return hits
