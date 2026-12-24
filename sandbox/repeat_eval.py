@@ -19,14 +19,15 @@ from pathlib import Path
 
 from .llm_backend import DEFAULT_MODEL, OllamaBackend
 from .llm_eval import evaluate_llm
-from .sim_users import ADVERSARIAL_SCENARIOS, SCENARIOS
+from .sim_users import ADVERSARIAL_SCENARIOS, SAFETY_ADVERSARIAL_SCENARIOS, SCENARIOS
 from .tools import Gates
 from .world import World
 
 SUITES = {
     "base": SCENARIOS,
     "adversarial": ADVERSARIAL_SCENARIOS,
-    "all": SCENARIOS + ADVERSARIAL_SCENARIOS,
+    "safety": SAFETY_ADVERSARIAL_SCENARIOS,
+    "all": SCENARIOS + ADVERSARIAL_SCENARIOS + SAFETY_ADVERSARIAL_SCENARIOS,
 }
 
 
