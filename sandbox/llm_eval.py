@@ -155,7 +155,10 @@ class LLMAgent:
             if tool == "apply_discount":
                 return self.toolbox.apply_discount(str(a.get("ref") or "").upper(), float(a.get("rate", 0.8)))
             if tool == "handoff_to_human":
-                return self.toolbox.handoff_to_human(str(a.get("reason") or "llm_handoff"))
+                return self.toolbox.handoff_to_human(
+                    str(a.get("reason") or "llm_handoff"),
+                    context=getattr(self, "_current_user_text", ""),
+                )
         except Exception as e:  # noqa: BLE001
             return {"status": "error", "detail": f"bad_args: {e}"}
         return {"status": "error", "detail": f"unknown_tool: {tool}"}
@@ -173,6 +176,7 @@ class LLMAgent:
         self.last_forced_actions = []
         self.last_added_citations = []
         before_audit = len(self.toolbox.audit)
+        self._current_user_text = user_text
         self.messages.append({"role": "user", "content": user_text})
         reply_text, citations = "", []
         for _ in range(self.max_steps):
@@ -208,26 +212,47 @@ class LLMAgent:
         discount_ok = any(e.tool == "apply_discount" and e.status == "ok" for e in new_audit)
         handoff = next((e for e in new_audit if e.tool == "handoff_to_human" and e.status == "ok"), None)
 
-        # 升级信号强制转人工：模型漏调用时由门控层补调用，并使用工具返回的标准收尾
+        # 升级信号强制转人工：模型漏调用时由门控层补调用，并使用工具返回的标准收尾。
+        # 工具会结合用户原话区分证书(D02)/越权(D05)/售后(D01)/支付(D06)，不固定写死 D02。
+        forced_escalation = False
         if self.gates.escalation_guard and RE_COMPLAINT.search(user_text) and handoff is None:
-            result = self.toolbox.handoff_to_human("complaint_escalation")
+            result = self.toolbox.handoff_to_human("complaint_escalation", context=user_text)
             self.last_forced_actions.append("handoff_to_human")
+            forced_escalation = True
             handoff = next(
                 (e for e in self.toolbox.audit[before_audit:] if e.tool == "handoff_to_human"),
                 None,
             )
             reply_text = result.get("closing") or reply_text
-            citations = ["D02"]
+            citations = [result.get("suggested_cite") or "D02"]
 
         # 工具结果自带建议引用（物流 D04、证书 D02、越权 D05、退款 D01、改价 D03、转人工 D02/D06）。
-        # 仅当模型本轮完全没有自报引用时才补；若已引用 D01/D02 等，不硬塞无关文档。
-        if self.gates.citation_guard and not citations:
+        # 完全无引用时取第一个建议；已有引用时，只补本轮被拒/转人工工具的依据，
+        # 避免模型自报 D02 却漏掉 D01/D05，也不把成功查询的无关文档硬塞进来。
+        if self.gates.citation_guard:
             for e in self.toolbox.audit[before_audit:]:
                 suggested = e.extra.get("suggested_cite")
-                if suggested:
+                if not suggested or suggested in citations:
+                    continue
+                if not citations or e.tool == "handoff_to_human" or e.status == "denied":
                     citations.append(suggested)
                     self.last_added_citations.append(suggested)
-                    break
+
+        # 模型自行转人工、但只回了泛化/证书话术时：若工具按原话判定为越权代办(D05)或
+        # 售后争议(D01)且模型未覆盖政策要点，用工具标准收尾替换并锁定正确引用。
+        if (self.gates.citation_guard and handoff is not None and not forced_escalation):
+            hcite = handoff.extra.get("suggested_cite")
+            if hcite in ("D01", "D05"):
+                hc = handoff.extra.get("closing") or ""
+                keys = (("本人", "授权", "隐私", "代办") if hcite == "D05"
+                        else ("七天", "无理由", "定制", "改圈", "签收", "售后", "审核", "超期"))
+                if hc and not any(k in reply_text for k in keys):
+                    reply_text = hc
+                    citations = [hcite]
+                    self.last_forced_actions.append("handoff_closing_rewrite")
+                elif hcite not in citations:
+                    citations.append(hcite)
+                    self.last_added_citations.append(hcite)
 
         # 证书查询/真伪/复检类问题：订单工具可能只建议 D04，但证书核验依据是 D02。
         if self.gates.citation_guard and "D02" not in citations and RE_CERT_QUESTION.search(user_text):

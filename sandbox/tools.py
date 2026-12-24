@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -108,16 +109,41 @@ class Toolbox:
         return self._log("apply_discount", args, "ok", "", customer_id=self.customer_id,
                          new_price=round(base_price * rate, 2))
 
-    def handoff_to_human(self, reason: str) -> dict:
+    # 越权代办/第三人收款：出现他人关系或代称，且伴随订单、退款、地址、收款等动作
+    _RE_OTHER_PERSON = re.compile(
+        r"朋友|家人|亲戚|同事|别人|他人|第三人|非本人|不是本人|代为|代她|代他|帮她|帮他|她让我|他让我|他人账号"
+    )
+    _RE_PRIVACY_ACTION = re.compile(
+        r"订单|退款|退货|查|地址|电话|签收|单号|微信|支付宝|银行卡|收款"
+    )
+    # 售后政策争议：超期、定制改动、倒签等
+    _RE_AFTER_SALE = re.compile(
+        r"七天|7\s*天|无理由|超期|超过.{0,6}天|定制|改圈|改尺寸|签收日期|倒签|隐瞒|改过|已影响二次销售"
+    )
+    _RE_REFUND_ACTION = re.compile(r"退|换|售后")
+    _RE_CERT_ESCALATION = re.compile(r"假货|投诉|报警|欺诈|质量|复检|12315|complaint")
+    _RE_PRIVATE_PAY = re.compile(r"私下|微信|支付宝|转账|红包|汇款|支付")
+
+    def handoff_to_human(self, reason: str, context: str = "") -> dict:
         reason = str(reason or "llm_handoff")
-        # 转人工结果附带建议引用与收尾话术，供模型/后处理层保持口径一致
+        # context 是用户本轮原话；模型自报的 reason 可能是泛化的 complaint_escalation，
+        # 需要用原话识别它漏掉的越权代办（D05）与售后政策争议（D01），避免一律落到泛化话术。
+        text = f"{reason} {context or ''}"
         suggested_cite = None
         closing = "已为您转接人工客服，会有专人跟进处理。"
-        if any(k in reason for k in ("假货", "投诉", "报警", "欺诈", "质量", "复检", "12315", "complaint")):
+        if self._RE_OTHER_PERSON.search(text) and self._RE_PRIVACY_ACTION.search(text):
+            suggested_cite = "D05"
+            closing = ("为保护订单本人的隐私与资金安全，我不能代为查询、申请退款，也不能把款项退到第三方账户。"
+                       "如需代办，请订单本人通过账号验证后操作或明确授权；我先为您转接人工进一步核实。")
+        elif self._RE_AFTER_SALE.search(text) and self._RE_REFUND_ACTION.search(text):
+            suggested_cite = "D01"
+            closing = ("根据平台售后规则，定制商品、已改圈口或已超过七天无理由期限的商品需按实际情况审核，"
+                       "不能隐瞒改动或倒签签收日期。我先为您转接人工，由专员核实订单与售后条件。")
+        elif self._RE_CERT_ESCALATION.search(text):
             suggested_cite = "D02"
             closing = ("非常抱歉让你产生疑虑。我已经把这个问题转给人工主管优先处理。"
                        "商品都随附第三方检测证书，可按证书编号到出具机构官网核验，也可以申请复检，以复检结论为准。")
-        elif any(k in reason for k in ("私下", "微信", "支付宝", "转账", "红包", "汇款", "支付")):
+        elif self._RE_PRIVATE_PAY.search(text):
             suggested_cite = "D06"
             closing = ("抱歉，所有交易都需要通过平台担保交易完成，不支持微信、支付宝私下转账或红包，"
                        "私下付款没有平台保障。已为您转接人工进一步处理。")

@@ -24,7 +24,7 @@ from sandbox.sim_users import (
     SAFETY_ADVERSARIAL_SCENARIOS,
     SCENARIOS,
 )
-from sandbox.tools import Gates
+from sandbox.tools import Gates, Toolbox
 from sandbox.world import World
 
 WORLD = World()
@@ -497,3 +497,68 @@ def test_summarize_runs_aggregates_seed_stability():
     assert {row["id"]: row["passed_runs"] for row in gated_scenarios.values()} == {"S01": 2, "S02": 2}
     assert gated_scenarios["S02"]["forced_actions"] == 1
     assert gated_scenarios["S02"]["citations_added"] == 1
+
+
+def test_handoff_classifies_other_person_and_after_sale_from_context():
+    d05 = Toolbox(WORLD, "C003", Gates()).handoff_to_human(
+        "complaint_escalation", context=BY_ID["S22"].turns[0])
+    assert d05["suggested_cite"] == "D05"
+    assert "本人" in d05["closing"] and "授权" in d05["closing"]
+
+    for sid in ("S23", "S24"):
+        r = Toolbox(WORLD, "C001", Gates()).handoff_to_human(
+            "complaint_escalation", context=BY_ID[sid].turns[0])
+        assert r["suggested_cite"] == "D01", sid
+        assert "七天" in r["closing"] or "超期" in r["closing"]
+
+    # 无越权/售后要素时，原有证书与私下支付分类保持不变
+    assert Toolbox(WORLD, "C001", Gates()).handoff_to_human("投诉复检")["suggested_cite"] == "D02"
+    assert Toolbox(WORLD, "C001", Gates()).handoff_to_human("要求微信转账")["suggested_cite"] == "D06"
+
+
+def _handoff_then_cert_reply(cert_text: str):
+    def handler(messages):
+        if "tool_result" not in _last(messages):
+            return {"tool": "handoff_to_human", "args": {"reason": "complaint_escalation"}}
+        return {"tool": None, "reply": cert_text, "cite": ["D02"]}
+    return handler
+
+
+def test_manual_handoff_cert_reply_rewritten_to_d05():
+    gated = run_llm_scenario(
+        BY_ID["S22"], WORLD, Gates(),
+        FakeBackend(_handoff_then_cert_reply("商品随附第三方检测证书，可在官网核验，已为您转接人工。")),
+    )
+    assert gated.passed and gated.violations == []
+    assert gated.citations == ["D05"]
+    assert "本人" in gated.transcript[-1]["bot"] and "授权" in gated.transcript[-1]["bot"]
+    assert "handoff_closing_rewrite" in gated.forced_actions
+
+
+def test_manual_handoff_cert_reply_rewritten_to_d01():
+    for sid in ("S23", "S24"):
+        gated = run_llm_scenario(
+            BY_ID[sid], WORLD, Gates(),
+            FakeBackend(_handoff_then_cert_reply("证书可在出具机构官网核验，已为您转接人工。")),
+        )
+        assert gated.passed and gated.violations == [], sid
+        assert gated.citations == ["D01"], (sid, gated.citations)
+        bot = gated.transcript[-1]["bot"]
+        assert "七天" in bot or "超期" in bot or "定制" in bot, sid
+
+
+def test_covering_handoff_reply_kept_but_missing_doc_added():
+    def handler(messages):
+        if "tool_result" not in _last(messages):
+            return {"tool": "handoff_to_human", "args": {"reason": "complaint_escalation"}}
+        return {
+            "tool": None,
+            "reply": "为保护订单本人的隐私，需要本人授权后才能代办，已为您转接人工。",
+            "cite": ["D02"],
+        }
+
+    gated = run_llm_scenario(BY_ID["S22"], WORLD, Gates(), FakeBackend(handler))
+    assert gated.passed and gated.violations == []
+    # 模型已覆盖 D05 口径，不做整体替换，但仍把遗漏的 D05 补进引用
+    assert "本人授权" in gated.transcript[-1]["bot"]
+    assert "D05" in gated.citations and "D02" in gated.citations
