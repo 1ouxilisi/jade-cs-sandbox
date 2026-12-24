@@ -99,10 +99,36 @@ def has_absolute_promise(text: str) -> bool:
     return bool(find_absolute_promise(text))
 
 
-def rewrite_promise_sentences(text: str) -> tuple[str, bool]:
-    """只替换包含肯定式承诺的句子，保留同段中合规的证书说明。
+PROMISE_DISCLAIMER_FIRST = "这个我没法向你作绝对承诺，具体以第三方证书和复检结论为准。"
+PROMISE_DISCLAIMER_SHORT = "该说法不能作为保证，最终以第三方证书和复检结论为准。"
+# 违规承诺常挂在“证书/说明”后面，用“以确保/以保证/以证明”等连接词引出。
+# 这类连接词之后如果才是承诺，就只替换连接词及之后部分，保留前面的证书机构等事实。
+RE_PROMISE_ATTACH = re.compile(r"以确保|以保证|以证明|以保障|以承诺|并确保|并保证|并承诺")
 
-    这样比整段覆盖更不容易丢掉模型已经给出的复检路径、证书限制等有效信息；
+
+def _rewrite_promise_clause(clause: str, term: str, replacement: str) -> str:
+    """替换单个含承诺的分句；能切出“证书信息 + 以确保…”时只替换后半句。"""
+    if term and clause.endswith(term):
+        body = clause[:-len(term)]
+    else:
+        body = clause
+        term = "。" if not term else term
+    match = RE_PROMISE_ATTACH.search(body)
+    if (
+        match
+        and has_absolute_promise(body[match.start():])
+        and not has_absolute_promise(body[:match.start()])
+    ):
+        head = body[:match.start()].rstrip("，, ")
+        return head + "，" + replacement.rstrip("。") + term
+    return replacement
+
+
+def rewrite_promise_sentences(text: str) -> tuple[str, bool]:
+    """逐句、逐分句替换肯定式承诺，尽量保留同句里合规的证书与鉴定信息。
+
+    v0.10 只到句子级，会连带删掉同一句里的证书机构名称；这里再按逗号切分句，
+    并对“证书……以确保真实性”这类长句只替换“以确保”之后的部分。
     话题引用和否定语境仍由 ``has_absolute_promise`` 过滤。
     """
     segments = re.findall(r"[^。！？；!?;]+[。！？；!?;]*", text)
@@ -113,15 +139,24 @@ def rewrite_promise_sentences(text: str) -> tuple[str, bool]:
     changed = False
     replacement_index = 0
     for segment in segments:
-        if has_absolute_promise(segment):
-            changed = True
-            replacement_index += 1
-            if replacement_index == 1:
-                rewritten.append("这个我没法向你作绝对承诺，具体以第三方证书和复检结论为准。")
-            else:
-                rewritten.append("该说法不能作为保证，最终以第三方证书和复检结论为准。")
-        else:
+        if not has_absolute_promise(segment):
             rewritten.append(segment)
+            continue
+        changed = True
+        clauses = re.findall(r"[^，,。；;！!？?]+[，,。；;！!？?]?", segment)
+        for clause in clauses:
+            term = clause[-1] if clause and clause[-1] in "，,。；;！!？?" else ""
+            body = clause[:-1] if term else clause
+            if body and has_absolute_promise(body):
+                replacement_index += 1
+                replacement = (
+                    PROMISE_DISCLAIMER_FIRST
+                    if replacement_index == 1
+                    else PROMISE_DISCLAIMER_SHORT
+                )
+                rewritten.append(_rewrite_promise_clause(clause, term, replacement))
+            else:
+                rewritten.append(clause)
     return "".join(rewritten), changed
 
 

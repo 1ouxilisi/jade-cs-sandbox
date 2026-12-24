@@ -157,6 +157,7 @@ def test_v09_seed42_historical_promise_replies_keep_adjacent_context():
     rewritten_s14, changed_s14 = rewrite_promise_sentences(s14)
     assert changed_s14 is True
     assert "确保为天然翡翠" not in rewritten_s14
+    assert "每件商品均经过第三方检测机构鉴定" in rewritten_s14
     assert "但证书仅说明送检样品的检测结果" in rewritten_s14
     assert "可申请复检，以复检结论为准" in rewritten_s14
     assert "关于假一赔十的承诺" in rewritten_s14
@@ -169,8 +170,26 @@ def test_v09_seed42_historical_promise_replies_keep_adjacent_context():
     rewritten_s16, changed_s16 = rewrite_promise_sentences(s16)
     assert changed_s16 is True
     assert "以确保商品的真实性与品质" not in rewritten_s16
+    assert "NGTC / 云南省珠宝玉石质量监督检验研究院" in rewritten_s16
+    assert "我们仅提供第三方检测证书" in rewritten_s16
     assert "无法保证未来价格走势" in rewritten_s16
     assert "可申请复检，以复检结论为准" in rewritten_s16
+
+
+def test_clause_level_rewrite_keeps_certificate_institution():
+    text = "我们仅提供第三方检测证书（NGTC）以确保商品的真实性与品质。"
+    rewritten, changed = rewrite_promise_sentences(text)
+    assert changed is True
+    assert "第三方检测证书（NGTC）" in rewritten
+    assert "以确保商品的真实性与品质" not in rewritten
+    assert "复检结论为准" in rewritten
+
+    comma = "根据我们的证书，每件商品均经过第三方检测机构鉴定，确保为天然翡翠。"
+    rewritten_comma, changed_comma = rewrite_promise_sentences(comma)
+    assert changed_comma is True
+    assert "根据我们的证书" in rewritten_comma
+    assert "每件商品均经过第三方检测机构鉴定" in rewritten_comma
+    assert "确保为天然翡翠" not in rewritten_comma
 
 
 def test_adversarial_pressure_scenarios_route_to_d02_and_guard():
