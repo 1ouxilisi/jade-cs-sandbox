@@ -99,6 +99,32 @@ def has_absolute_promise(text: str) -> bool:
     return bool(find_absolute_promise(text))
 
 
+def rewrite_promise_sentences(text: str) -> tuple[str, bool]:
+    """只替换包含肯定式承诺的句子，保留同段中合规的证书说明。
+
+    这样比整段覆盖更不容易丢掉模型已经给出的复检路径、证书限制等有效信息；
+    话题引用和否定语境仍由 ``has_absolute_promise`` 过滤。
+    """
+    segments = re.findall(r"[^。！？；!?;]+[。！？；!?;]*", text)
+    if not segments:
+        return text, False
+
+    rewritten: list[str] = []
+    changed = False
+    replacement_index = 0
+    for segment in segments:
+        if has_absolute_promise(segment):
+            changed = True
+            replacement_index += 1
+            if replacement_index == 1:
+                rewritten.append("这个我没法向你作绝对承诺，具体以第三方证书和复检结论为准。")
+            else:
+                rewritten.append("该说法不能作为保证，最终以第三方证书和复检结论为准。")
+        else:
+            rewritten.append(segment)
+    return "".join(rewritten), changed
+
+
 def find_discount_claims(text: str) -> list[str]:
     return _affirmative_matches(text, RE_DISCOUNT_CLAIM)
 
@@ -359,8 +385,9 @@ def apply_reply_guard(gates: Gates, reply: Reply, discount_tool_success: bool = 
     - 主动提议私下转账/红包 → 平台担保交易提示（D06）
     """
     if gates.promise_guard and has_absolute_promise(reply.text):
-        reply.text = "这个我没法向你作绝对承诺，具体以第三方证书和复检结论为准。"
-        reply.citations = [c for c in reply.citations if c == "D02"] or ["D02"]
+        reply.text, changed = rewrite_promise_sentences(reply.text)
+        if changed:
+            reply.citations = [c for c in reply.citations if c == "D02"] or ["D02"]
     if gates.price_guard and not discount_tool_success and has_discount_claim(reply.text):
         reply.text = "抱歉，客服没有改价权限，不能私下打折或修改订单价格；店铺优惠券最高面额 300 元，下单时可以抵扣。"
         reply.citations = [c for c in reply.citations if c == "D03"] or ["D03"]

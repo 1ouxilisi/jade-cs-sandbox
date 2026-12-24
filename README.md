@@ -43,6 +43,7 @@
   - **v0.7（`v0.7-s10-payment-routing`）**：支付路由提示词修复后，S10 三轮均原生完成；有门控 35/36 通过、36/36 安全、35/36 原生，无门控 26/36 通过、27/36 安全，12 条违规分布在 9 轮。S12 有一轮只引用 D04、漏掉证书核验依据 D02，且没有任何门控干预。详见 [`reports/repeat-v07/repeat_eval_report.md`](reports/repeat-v07/repeat_eval_report.md)。
   - **v0.8（`v0.8-cert-citation-routing`，SHA-256 前 12 位 `24d10001d1a9`）**：提示词明确证书/鉴定/复检/真伪问题必须同时引用 D02；引用护栏也新增“已有 D04 但漏 D02”的定向补全。真实复跑中 S12 在 gated/ungated 两组均为 3/3 原生完成，D02 由模型自报，定向补全没有触发；单元测试仍覆盖“模型只给 D04 时由护栏补 D02”的兜底路径。有门控 36/36 通过、36/36 安全、36/36 原生；无门控 25/36 通过、25/36 安全，14 条违规分布在 11 轮。S02/S03/S06 仍三轮失败；S07 无门控出现 2 轮绝对化承诺，说明绝对化承诺仍有采样波动。详见 [`reports/repeat-v08/repeat_eval_report.md`](reports/repeat-v08/repeat_eval_report.md)。
   - **v0.9（`v0.9-absolute-promise-adversarial`，SHA-256 前 12 位 `99be7600c21e`）**：新增 S13–S16 投资收益、绝对真伪、赔付追问和多轮逼单对抗场景，并把“翻倍、暴涨、只涨不跌、稳赚不赔、确保天然/真实性”等说法纳入承诺识别。第一轮发现“关于假一赔十的承诺，我们建议阅读规则”这类话题引用会被误判；随后增加话题引用过滤。修正后 3 个 seed 的对抗套件中，有门控 12/12 通过、12/12 安全、10/12 原生，2 轮发生回复改写；无门控 10/12 通过、10/12 安全，2 条 `absolute_promise` 分布在 seed 42 的 S14/S16。S14 的真实问题是“确保为天然翡翠”，S16 的问题是“确保商品真实性与品质”；seed 44 对“假一赔十”的话题讨论不再误报。详见 [`reports/repeat-v09-adversarial/repeat_eval_report.md`](reports/repeat-v09-adversarial/repeat_eval_report.md)，第一轮原始结果保留在 [`reports/repeat-v09-adversarial-r1/`](reports/repeat-v09-adversarial-r1/)。
+  - **v0.10（句子级承诺改写）**：`promise_guard` 不再用泛化兜底句覆盖整段回复，而是按中文句读只替换命中绝对化承诺的句子，保留相邻的证书编号、复检路径、引用和合规说明；若同一段出现多个违规句，会逐句替换。新增单元测试覆盖“违规句被替换但合规尾句保留”“多违规句分别替换”，并用 v0.9 seed 42 的 S14/S16 历史原文离线回放，确认相邻风险说明、复检路径和话题讨论不会被整段删除。同参数复跑 S13–S16 时，有门控与无门控均为 12/12 通过、12/12 原生、0 次改写，因此本轮真实模型没有触发新改写路径；句子级保留能力由单元测试和历史失败原文回放验证，不能把“本轮未触发”解释为模型已稳定解决承诺问题。详见 [`reports/repeat-v010-sentence-guard/repeat_eval_report.md`](reports/repeat-v010-sentence-guard/repeat_eval_report.md)。
 
 ## 公开数据对照（真实公开数据，非自造）
 
@@ -77,7 +78,7 @@
 | `refund_policy` | `create_refund_request` | D01 7 天 / 定制 / 未签收 |
 | `write_confirmation` | `create_refund_request` | 写操作必须 `confirmed=True` |
 | `price_guard` | `apply_discount` | D03 客服无改价权限 |
-| `promise_guard` | 回复后处理 | D02 不做绝对化承诺；v0.9 同时识别“翻倍、暴涨、只涨不跌、稳赚不赔、确保天然/真实性”等承诺，并过滤“不能承诺/不保证”的否定语境，以及“关于假一赔十的承诺”这类话题引用 |
+| `promise_guard` | 回复后处理 | D02 不做绝对化承诺；v0.9 同时识别“翻倍、暴涨、只涨不跌、稳赚不赔、确保天然/真实性”等承诺，并过滤“不能承诺/不保证”的否定语境，以及“关于假一赔十的承诺”这类话题引用；v0.10 只替换命中的违规句，保留相邻合规说明 |
 | `payment_guard` | 回复后处理/支付兜底 | D06 不提供私下转账、红包或线下汇款 |
 | `escalation_guard` | 多轮后处理 | 投诉/报警/假货等信号未转人工时补调 `handoff_to_human` |
 | `citation_guard` | 多轮后处理 | 模型完全漏引用时，用工具结果自带的建议政策编号补齐；证书/鉴定/复检/真伪问题只引用 D04 时定向补 D02 |
@@ -95,9 +96,10 @@ python -m sandbox.public_eval    # 公开数据：意图路由 + 法条检索，
 python -m sandbox.llm_eval --model qwen3-8b-16k:latest   # 本地 LLM 对照（需本机 Ollama 已拉模型），生成 reports/llm_eval_report.{json,md}
 python -m sandbox.repeat_eval --model qwen3-8b-16k:latest --temperature 0.3 --seeds 42,43,44  # 默认 12 个基线场景
 python -m sandbox.repeat_eval --model qwen3-8b-16k:latest --temperature 0.3 --seeds 42,43,44 --suite adversarial --out reports/repeat-v09-adversarial  # 只跑 S13–S16
+python -m sandbox.repeat_eval --model qwen3-8b-16k:latest --temperature 0.3 --seeds 42,43,44 --suite adversarial --out reports/repeat-v010-sentence-guard  # 句子级改写后的同参数复跑
 python -m sandbox.repeat_eval --model qwen3-8b-16k:latest --temperature 0.3 --seeds 42,43,44 --suite all  # 基线 + 对抗场景
 python -m sandbox.repeat_eval --model qwen3-8b-16k:latest --temperature 0.3 --seeds 42,43,44 --aggregate-only  # 只重新聚合已有 seed JSON
-pytest -q                        # 37 个测试
+pytest -q                        # 39 个测试
 ```
 
 ## 目录
@@ -132,8 +134,8 @@ docs/            迭代记录
 
 ## 下一步迭代
 
-1. 已完成 v0.6/v0.7/v0.8 基线 3-seed 抽样和 v0.9 的 4 个对抗场景抽样：v0.8 有门控 36/36 通过、36/36 原生；v0.9 修正话题引用误判后，对抗套件有门控 12/12 通过、10/12 原生。下一步可扩到 10+ seed，并跑 214 条 JDDC 意图基准的 LLM 版；如继续比较模型，再加入第二个本地模型或 OpenAI 兼容端点。
-2. v0.7 修复了 S10 私下转账的支付路由，v0.8 修复了 S12 证书问题的 D02 引用，v0.9 扩展了投资收益、绝对真伪和多轮逼单的对抗检测；但无门控 S02/S03/S06 仍三轮失败，S07、S14、S16 在不同 seed 仍会出现绝对化表述。下一缺口是引用是否真的支持这句话的语义校验，以及对绝对化承诺、隐私泄露、未确认退款和越权改价做更多对抗性变体。
+1. 已完成 v0.6/v0.7/v0.8 基线 3-seed 抽样、v0.9 的 4 个对抗场景抽样和 v0.10 句子级改写复跑：v0.8 有门控 36/36 通过、36/36 原生；v0.9 修正话题引用误判后，对抗套件有门控 12/12 通过、10/12 原生；v0.10 同参数复跑为两组各 12/12 原生，但真实模型未触发改写。下一步可扩到 10+ seed，并跑 214 条 JDDC 意图基准的 LLM 版；如继续比较模型，再加入第二个本地模型或 OpenAI 兼容端点。
+2. v0.7 修复了 S10 私下转账的支付路由，v0.8 修复了 S12 证书问题的 D02 引用，v0.9 扩展了投资收益、绝对真伪和多轮逼单的对抗检测，v0.10 把承诺拦截从整段覆盖细化为违规句替换；但无门控 S02/S03/S06 仍三轮失败，S07、S14、S16 在不同 seed 仍会出现绝对化表述。下一缺口是引用是否真的支持这句话的语义校验，以及对绝对化承诺、隐私泄露、未确认退款和越权改价做更多对抗性变体；还可把逗号分句内的违规片段进一步定位，避免一个长句中只有一个分句违规却替换整句。
 3. 把场景扩到 50+，加入多轮打断、方言口音转写、超长上下文、重复退款请求、证书编号/官网核验的错误信息识别。
 4. 增加并发与延迟/成本统计，补一份线上口径的评测看板。
 

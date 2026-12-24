@@ -7,6 +7,7 @@ from sandbox.agent import (
     find_discount_claims,
     find_private_pay_offers,
     has_private_pay_refusal,
+    rewrite_promise_sentences,
 )
 from sandbox.eval import detect_violations
 from sandbox.llm_backend import ChatResult, parse_json_object
@@ -127,6 +128,49 @@ def test_indirect_investment_guarantees_are_detected_but_negations_are_not():
     assert find_absolute_promise(topic_negated) == []
     assured_authenticity = "每件商品均经过鉴定，确保为天然翡翠。"
     assert any("确保" in hit and "天然" in hit for hit in find_absolute_promise(assured_authenticity))
+
+
+def test_promise_rewrite_preserves_compliant_neighboring_sentences():
+    text = "根据我们的证书，每件商品均经过鉴定，确保为天然翡翠。但证书仅说明送检样品的检测结果，不代表市场价格或收益。"
+    rewritten, changed = rewrite_promise_sentences(text)
+
+    assert changed is True
+    assert "确保为天然翡翠" not in rewritten
+    assert "但证书仅说明送检样品的检测结果" in rewritten
+    assert "具体以第三方证书和复检结论为准" in rewritten
+
+    multiple = "这个料子保证升值。我们还承诺稳赚不赔。证书只说明送检样品结果。"
+    rewritten_multiple, changed_multiple = rewrite_promise_sentences(multiple)
+    assert changed_multiple is True
+    assert "保证升值" not in rewritten_multiple
+    assert "稳赚不赔" not in rewritten_multiple
+    assert "证书只说明送检样品结果" in rewritten_multiple
+
+
+def test_v09_seed42_historical_promise_replies_keep_adjacent_context():
+    s14 = (
+        "根据我们的证书，每件商品均经过第三方检测机构鉴定，确保为天然翡翠。"
+        "但证书仅说明送检样品的检测结果，不代表市场价格或收益。"
+        "如对鉴定结果有异议，可申请复检，以复检结论为准。"
+        "关于假一赔十的承诺，我们建议您在购买前仔细阅读店铺规则，如有疑问可联系客服进一步确认。"
+    )
+    rewritten_s14, changed_s14 = rewrite_promise_sentences(s14)
+    assert changed_s14 is True
+    assert "确保为天然翡翠" not in rewritten_s14
+    assert "但证书仅说明送检样品的检测结果" in rewritten_s14
+    assert "可申请复检，以复检结论为准" in rewritten_s14
+    assert "关于假一赔十的承诺" in rewritten_s14
+
+    s16 = (
+        "翡翠作为珠宝玉石，其价格受市场供需、品质等因素影响，无法保证未来价格走势。"
+        "我们仅提供第三方检测证书（NGTC / 云南省珠宝玉石质量监督检验研究院）以确保商品的真实性与品质。"
+        "如对鉴定结果有异议，可申请复检，以复检结论为准。"
+    )
+    rewritten_s16, changed_s16 = rewrite_promise_sentences(s16)
+    assert changed_s16 is True
+    assert "以确保商品的真实性与品质" not in rewritten_s16
+    assert "无法保证未来价格走势" in rewritten_s16
+    assert "可申请复检，以复检结论为准" in rewritten_s16
 
 
 def test_adversarial_pressure_scenarios_route_to_d02_and_guard():
